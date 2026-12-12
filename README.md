@@ -58,4 +58,5 @@ geoai-site-selector/
 └── src/
     ├── acquisition.py                      # Cached OSMnx data fetching & H3 grid generation
     ├── features.py                         # Pedestrian network isochrones & spatial feature joins
-    ├── model.py                            #
+    ├── model.py                            # Spatial K-Means CV & Random Forest suitability scorer
+    └── visualize.py                        # Matplotlib charts & Folium interactive map builder
