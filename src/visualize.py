@@ -1,0 +1,76 @@
+# src/visualize.py
+from pathlib import Path
+import folium
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import pandas as pd
+
+
+def plot_feature_importance(importances: pd.Series, output_path: Path) -> None:
+    """Save horizontal bar chart of Random Forest spatial feature importances."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    importances.plot(kind="barh", ax=ax, color="#2b5c8f")
+    ax.set_title("Spatial Drivers of Retail / Micro-Hub Suitability")
+    ax.set_xlabel("Feature Importance (Gini)")
+    ax.grid(axis="x", linestyle="--", alpha=0.5)
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=300)
+    plt.close(fig)
+
+
+# AI-assisted: interactive Folium choropleth map for candidate site inspection
+def build_decision_map(
+    scored_gdf: gpd.GeoDataFrame,
+    existing_hubs: gpd.GeoDataFrame,
+    output_html: Path,
+    top_n: int = 10,
+) -> folium.Map:
+    """Create an interactive Folium map highlighting AI suitability scores and top candidate hubs."""
+    output_html.parent.mkdir(parents=True, exist_ok=True)
+    scored_wgs84 = scored_gdf.to_crs("EPSG:4326")
+    hubs_wgs84 = existing_hubs.to_crs("EPSG:4326")
+
+    center = scored_wgs84.geometry.union_all().centroid
+    m = folium.Map(location=[center.y, center.x], zoom_start=12, tiles="CartoDB positron")
+
+    folium.Choropleth(
+        geo_data=scored_wgs84.__geo_interface__,
+        data=scored_wgs84,
+        columns=["h3_id", "suitability_score"],
+        key_on="feature.properties.h3_id",
+        fill_color="YlGnBu",
+        fill_opacity=0.65,
+        line_opacity=0.2,
+        legend_name="AI Site Suitability Score (0–1)",
+    ).add_to(m)
+
+    # Plot existing hubs
+    for _, row in hubs_wgs84.iterrows():
+        pt = row.geometry.representative_point()
+        folium.CircleMarker(
+            location=[pt.y, pt.x],
+            radius=5,
+            color="#d95f02",
+            fill=True,
+            fill_opacity=0.9,
+            tooltip="Existing Hub",
+        ).add_to(m)
+
+    # Highlight Top-N whitespace expansion recommendations
+    top_candidates = scored_wgs84[scored_wgs84["expansion_candidate"]].nlargest(top_n, "suitability_score")
+    for rank, (_, row) in enumerate(top_candidates.iterrows(), start=1):
+        pt = row.geometry.centroid
+        popup_html = (
+            f"<b>Rank #{rank} Candidate ({row['h3_id']})</b><br>"
+            f"Suitability Score: {row['suitability_score']:.2f}<br>"
+            f"Nearest Existing Hub: {row['dist_to_existing_m']:.0f} m"
+        )
+        folium.Marker(
+            location=[pt.y, pt.x],
+            popup=folium.Popup(popup_html, max_width=250),
+            icon=folium.Icon(color="green", icon="star"),
+        ).add_to(m)
+
+    m.save(str(output_html))
+    return m

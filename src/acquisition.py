@@ -1,0 +1,70 @@
+# src/acquisition.py
+from pathlib import Path
+import geopandas as gpd
+import h3
+import osmnx as ox
+from shapely.geometry import Polygon, mapping
+
+
+def fetch_study_boundary(place_name: str, target_crs: str) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """Fetch administrative boundary in WGS84 and projected metric CRS."""
+    boundary_wgs84 = ox.geocode_to_gdf(place_name)
+    boundary_proj = boundary_wgs84.to_crs(target_crs)
+    return boundary_wgs84, boundary_proj
+
+
+# AI-assisted: version-compatible H3 hexagonal grid generator supporting both h3 v3 and v4 APIs
+def build_h3_grid(boundary_wgs84: gpd.GeoDataFrame, resolution: int, target_crs: str) -> gpd.GeoDataFrame:
+    """Generate an H3 hexagonal grid covering the study boundary and project to metric CRS."""
+    geom = boundary_wgs84.geometry.union_all()
+    geojson_geom = mapping(geom)
+
+    if hasattr(h3, "geo_to_cells"):
+        # H3 v4.x API
+        hex_ids = list(h3.geo_to_cells(geojson_geom, resolution))
+        polygons = [
+            Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(cell)])
+            for cell in hex_ids
+        ]
+    else:
+        # H3 v3.x fallback
+        hex_ids = list(h3.polyfill_geojson(geojson_geom, resolution))
+        polygons = [
+            Polygon(h3.h3_to_geo_boundary(cell, geo_json=True))
+            for cell in hex_ids
+        ]
+
+    grid_wgs84 = gpd.GeoDataFrame({"h3_id": hex_ids, "geometry": polygons}, crs="EPSG:4326")
+    grid_proj = grid_wgs84.to_crs(target_crs)
+    grid_proj["centroid"] = grid_proj.geometry.centroid
+    return grid_proj
+
+
+def fetch_osm_layers(
+    place_name: str,
+    target_crs: str,
+    tag_groups: dict[str, dict],
+    network_type: str = "walk",
+) -> tuple[object, dict[str, gpd.GeoDataFrame]]:
+    """Download OSM street network and categorized POI layers projected to target_crs."""
+    graph = ox.graph_from_place(place_name, network_type=network_type)
+    graph_proj = ox.project_graph(graph, to_crs=target_crs)
+
+    layers = {}
+    for layer_name, tags in tag_groups.items():
+        gdf = ox.features_from_place(place_name, tags=tags)
+        gdf_proj = gdf.to_crs(target_crs).copy()
+        # Convert polygon POIs (e.g., supermarkets/malls) to representative centroids
+        gdf_proj["geometry"] = gdf_proj.geometry.representative_point()
+        layers[layer_name] = gdf_proj[["geometry"]].reset_index(drop=True)
+
+    return graph_proj, layers
+
+
+def save_to_gpkg(layers: dict[str, gpd.GeoDataFrame], output_path: Path) -> None:
+    """Save multiple GeoDataFrames into a single GeoPackage."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    for layer_name, gdf in layers.items():
+        clean_gdf = gdf.drop(columns=["centroid"], errors="ignore")
+        clean_gdf.to_file(output_path, layer=layer_name, driver="GPKG")
+        
