@@ -68,12 +68,16 @@ def build_decision_map(
         pt = row.geometry.centroid
         popup_html = (
             f"<b>Rank #{rank} Candidate ({row['h3_id']})</b><br>"
-            f"Suitability Score: {row['suitability_score']:.2f}<br>"
-            f"Nearest Existing Hub: {row['dist_to_existing_m']:.0f} m"
+            f"Suitability Probability: {row['suitability_score']:.2f}<br>"
+            f"Nearest Existing Clinic/Pharmacy: {row['dist_to_existing_m']:.0f} m<br>"
+            f"10-Min Walk Anchors: {int(row['competitors_catchment_count'])} hospitals, "
+            f"{int(row['finance_anchors_catchment_count'])} finance, "
+            f"{int(row['retail_anchors_catchment_count'])} retail, "
+            f"{int(row['transit_catchment_count'])} transit stops"
         )
         folium.Marker(
             location=[pt.y, pt.x],
-            popup=folium.Popup(popup_html, max_width=250),
+            popup=folium.Popup(popup_html, max_width=280),
             icon=folium.Icon(color="green", icon="star"),
         ).add_to(m)
 
