@@ -32,7 +32,12 @@ def build_decision_map(
     hubs_wgs84 = existing_hubs.to_crs("EPSG:4326")
 
     center = scored_wgs84.geometry.union_all().centroid
-    m = folium.Map(location=[center.y, center.x], zoom_start=12, tiles="CartoDB positron")
+    m = folium.Map(
+        location=[center.y, center.x],
+        zoom_start=12,
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri World Light Gray Base",
+    )
 
     folium.Choropleth(
         geo_data=scored_wgs84.__geo_interface__,
