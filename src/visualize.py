@@ -1,4 +1,5 @@
 # src/visualize.py
+from html import escape
 from pathlib import Path
 import folium
 import geopandas as gpd
@@ -50,16 +51,32 @@ def build_decision_map(
         legend_name="AI Site Suitability Score (0–1)",
     ).add_to(m)
 
-    # Plot existing hubs
+    # Plot existing hubs with available OSM labels
     for _, row in hubs_wgs84.iterrows():
         pt = row.geometry.representative_point()
+        raw_name = row.get("name")
+        hub_name = (
+            str(raw_name).strip()
+            if pd.notna(raw_name) and str(raw_name).strip()
+            else "Unnamed Facility"
+        )
+        raw_type = row.get("amenity")
+        hub_type = (
+            str(raw_type).replace("_", " ").title()
+            if pd.notna(raw_type) and str(raw_type).strip()
+            else "Pharmacy / Clinic"
+        )
+        hub_name = escape(hub_name)
+        hub_type = escape(hub_type)
+        hub_popup = f"<b>{hub_name}</b><br>Type: {hub_type}"
         folium.CircleMarker(
             location=[pt.y, pt.x],
             radius=5,
             color="#d95f02",
             fill=True,
             fill_opacity=0.9,
-            tooltip="Existing Hub",
+            tooltip=f"{hub_name} ({hub_type})",
+            popup=folium.Popup(hub_popup, max_width=240),
         ).add_to(m)
 
     # Highlight Top-N whitespace expansion recommendations

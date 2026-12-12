@@ -66,7 +66,14 @@ def fetch_osm_layers_by_polygon(
             gdf = ox.features_from_polygon(poly_wgs84, tags=tags)
             gdf_proj = gdf.to_crs(target_crs).copy()
             gdf_proj["geometry"] = gdf_proj.geometry.representative_point()
-            layers[layer_name] = gdf_proj[["geometry"]].reset_index(drop=True)
+            columns = ["geometry"]
+            if layer_name == "existing_hubs":
+                columns.extend(
+                    column
+                    for column in ("name", "amenity")
+                    if column in gdf_proj.columns
+                )
+            layers[layer_name] = gdf_proj[columns].reset_index(drop=True)
         except Exception:
             layers[layer_name] = gpd.GeoDataFrame(geometry=[], crs=target_crs)
 
