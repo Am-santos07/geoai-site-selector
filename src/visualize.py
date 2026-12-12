@@ -75,6 +75,8 @@ def build_decision_map(
             f"{int(row['retail_anchors_catchment_count'])} retail, "
             f"{int(row['transit_catchment_count'])} transit stops"
         )
+        if "catchment_population" in row.index and pd.notna(row["catchment_population"]):
+            popup_html += f"<br>Catchment Population: {row['catchment_population']:,.2f} people"
         folium.Marker(
             location=[pt.y, pt.x],
             popup=folium.Popup(popup_html, max_width=280),

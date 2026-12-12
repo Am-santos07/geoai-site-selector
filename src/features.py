@@ -1,4 +1,6 @@
 # src/features.py
+from pathlib import Path
+
 import geopandas as gpd
 import networkx as nx
 import numpy as np
@@ -44,8 +46,37 @@ def engineer_spatial_features(
     isochrones: gpd.GeoDataFrame,
     poi_layers: dict[str, gpd.GeoDataFrame],
     existing_hubs: gpd.GeoDataFrame,
+    pop_raster_path: Path | None = None,
 ) -> gpd.GeoDataFrame:
-    """Enrich H3 cells with catchment POI counts and distance to nearest existing hub."""
+    """Enrich cells with POI counts and optional band-1 population totals by pixel center."""
+    if grid_proj.crs is None:
+        raise ValueError("grid_proj must have a defined CRS.")
+
+    grid_crs = grid_proj.crs
+    axis_info = grid_crs.axis_info
+    if (
+        not grid_crs.is_projected
+        or not axis_info
+        or any(axis.unit_conversion_factor != 1.0 for axis in axis_info)
+    ):
+        raise ValueError("grid_proj must use a projected CRS with meter units.")
+
+    spatial_layers = [
+        ("isochrones", isochrones),
+        ("existing_hubs", existing_hubs),
+    ]
+    spatial_layers.extend(
+        (f"POI layer {name!r}", poi_gdf) for name, poi_gdf in poi_layers.items()
+    )
+    for layer_name, layer in spatial_layers:
+        if layer.crs is None:
+            raise ValueError(f"{layer_name} must have a defined CRS.")
+        if layer.crs != grid_crs:
+            raise ValueError(
+                f"{layer_name} CRS ({layer.crs}) does not match "
+                f"grid_proj CRS ({grid_crs})."
+            )
+
     features_df = grid_proj[["h3_id", "geometry"]].copy()
 
     # Count POIs within each cell's street-network catchment
@@ -54,6 +85,50 @@ def engineer_spatial_features(
         counts = joined.groupby("h3_id")["index_right"].count().rename(f"{name}_catchment_count")
         features_df = features_df.merge(counts, on="h3_id", how="left")
         features_df[f"{name}_catchment_count"] = features_df[f"{name}_catchment_count"].fillna(0)
+
+    if pop_raster_path is not None:
+        import rasterio
+        from rasterio.errors import WindowError
+        from rasterio.features import geometry_mask, geometry_window
+        from shapely.geometry import mapping
+
+        with rasterio.open(pop_raster_path) as population_raster:
+            if population_raster.crs is None:
+                raise ValueError("Population raster must have a defined CRS.")
+
+            raster_isochrones = isochrones.to_crs(population_raster.crs)
+            population_totals = []
+            for geometry in raster_isochrones.geometry:
+                if geometry is None or geometry.is_empty:
+                    population_totals.append(0.0)
+                    continue
+
+                raster_geometry = mapping(geometry)
+                try:
+                    window = geometry_window(population_raster, [raster_geometry])
+                except WindowError:
+                    population_totals.append(0.0)
+                    continue
+
+                values = population_raster.read(1, window=window, masked=True)
+                within_isochrone = geometry_mask(
+                    [raster_geometry],
+                    out_shape=values.shape,
+                    transform=population_raster.window_transform(window),
+                    all_touched=False,
+                    invert=True,
+                )
+                values = np.ma.masked_array(
+                    values,
+                    mask=np.ma.getmaskarray(values) | ~within_isochrone,
+                )
+                values = np.ma.masked_invalid(values)
+                population_totals.append(float(values.sum(dtype=np.float64)))
+
+        population_features = isochrones[["h3_id"]].copy()
+        population_features["catchment_population"] = population_totals
+        features_df = features_df.merge(population_features, on="h3_id", how="left")
+        features_df["catchment_population"] = features_df["catchment_population"].fillna(0.0)
 
     # Distance from each cell centroid to nearest existing target location (cannibalization metric)
     centroids_gdf = gpd.GeoDataFrame(

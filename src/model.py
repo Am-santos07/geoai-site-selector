@@ -18,6 +18,12 @@ def score_candidate_sites(
 ) -> tuple[gpd.GeoDataFrame, pd.Series, float]:
     """Train a spatially cross-validated Random Forest and predict suitability scores."""
     df = features_gdf.copy()
+    model_feature_cols = list(feature_cols)
+    if (
+        "catchment_population" in df.columns
+        and "catchment_population" not in model_feature_cols
+    ):
+        model_feature_cols.append("catchment_population")
 
     # Create geographic blocks for spatial cross-validation
     coords = np.column_stack([df.geometry.centroid.x, df.geometry.centroid.y])
@@ -30,7 +36,7 @@ def score_candidate_sites(
     n_neg = min(len(negatives), len(positives) * 3)
     train_df = pd.concat([positives, negatives.sample(n=n_neg, random_state=random_state)], ignore_index=True)
 
-    X = train_df[feature_cols]
+    X = train_df[model_feature_cols]
     y = train_df["has_existing_hub"]
     groups = train_df["spatial_fold"]
 
@@ -48,9 +54,9 @@ def score_candidate_sites(
     final_model = RandomForestClassifier(n_estimators=200, max_depth=6, random_state=random_state)
     final_model.fit(X, y)
 
-    df["suitability_score"] = final_model.predict_proba(df[feature_cols])[:, 1]
+    df["suitability_score"] = final_model.predict_proba(df[model_feature_cols])[:, 1]
     # Flag top-scoring expansion candidates that do not cannibalize existing locations
     df["expansion_candidate"] = (df["has_existing_hub"] == 0) & (df["dist_to_existing_m"] >= min_whitespace_dist_m)
 
-    importances = pd.Series(final_model.feature_importances_, index=feature_cols).sort_values(ascending=True)
+    importances = pd.Series(final_model.feature_importances_, index=model_feature_cols).sort_values(ascending=True)
     return df, importances, cv_auc
