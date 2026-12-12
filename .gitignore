@@ -16,3 +16,5 @@ data/raw/*
 # OS files
 .DS_Store
 Thumbs.db
+# Large serialized street networks
+*.graphml
